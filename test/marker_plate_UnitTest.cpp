@@ -57,16 +57,35 @@ TEST(MarkerPlateTest, CreatesTwoMaterialThreeMfPackage)
     EXPECT_NE(package.find("3D/3dmodel.model"), std::string::npos);
     EXPECT_NE(package.find("displaycolor=\"#FFFFFF\""), std::string::npos);
     EXPECT_NE(package.find("displaycolor=\"#000000\""), std::string::npos);
-    EXPECT_NE(package.find("4x4 (50, 100, 250, 1000) marker 0"), std::string::npos);
+    EXPECT_NE(package.find("ArUco 4x4（1000） marker 0"), std::string::npos);
     EXPECT_NE(package.find("x=\"66.6666667\""), std::string::npos);
     EXPECT_NE(package.find("<components>"), std::string::npos);
+}
+
+TEST(MarkerPlateTest, BuildsOneAssemblyContainingBothColoredParts)
+{
+    const auto bytes = markerplate::make3mf({ 0, 50.0, 2.0, 0.4, markerplate::DictionaryType::Aruco4x4_1000, 2.0 });
+    const std::string package(bytes.begin(), bytes.end());
+
+    EXPECT_NE(package.find("<object id=\"2\" type=\"model\" name=\"White base\" pid=\"1\" pindex=\"0\">"),
+              std::string::npos);
+    EXPECT_NE(package.find("<object id=\"3\" type=\"model\" name=\"Black cell\" pid=\"1\" pindex=\"1\">"),
+              std::string::npos);
+    EXPECT_NE(package.find("<object id=\"4\" type=\"model\" name=\"Black marker\"><components>"
+                           "<component objectid=\"3\" transform=\"1 0 0 0 1 0 0 0 1 10.3333333 52 2\"/>"),
+              std::string::npos);
+    EXPECT_NE(package.find("<object id=\"5\" type=\"model\" name=\"Marker plate\"><components>"
+                           "<component objectid=\"2\"/><component objectid=\"4\"/>"
+                           "</components></object>"),
+              std::string::npos);
+    EXPECT_NE(package.find("<build><item objectid=\"5\"/></build>"), std::string::npos);
 }
 
 TEST(MarkerPlateTest, CreatesPackageForId999)
 {
     const auto bytes = markerplate::make3mf({ 999, 50.0, 2.0, 0.4, markerplate::DictionaryType::Aruco4x4_1000 });
     const std::string package(bytes.begin(), bytes.end());
-    EXPECT_NE(package.find("4x4 (50, 100, 250, 1000) marker 999"), std::string::npos);
+    EXPECT_NE(package.find("ArUco 4x4（1000） marker 999"), std::string::npos);
 }
 
 TEST(MarkerPlateTest, SizesPlateIncludingMarginForDifferentDictionaries)
