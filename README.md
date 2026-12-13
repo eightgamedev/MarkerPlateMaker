@@ -1,6 +1,6 @@
 # ArUco 3MFメーカー
 
-このアプリは OpenSiv3D を使って ArUco マーカーの多色 3MF を生成します。
+このアプリは OpenSiv3D を使って ArUco マーカーの多色 3MF と STEP を生成します。
 OpenSiv3D は Git サブモジュールとして管理します。
 再利用する部品や、単体では実行しない関数は `src/` に置きます。
 実際に起動して動作を確認するプログラムは `functional_test/` に置きます。
@@ -68,6 +68,13 @@ IDは半角数字のみ、寸法と厚さは半角数字とドットのみを入
 保存時の拡張子は `.3mf` に統一します。3MFは内部的にZIPパッケージを使うため、
 ファイルマネージャーがZIPとして表示する場合がありますが、スライサーでは3MFとして開けます。
 
+## STEPで保存する
+
+同じ設定で「STEPを書き出す」を押すと、編集可能なソリッドをSTEP AP214形式で保存します。
+白い土台と黒いセルは別々のソリッドで、白と黒の色が付いています。
+色の表示やパーツの扱いは、読み込み先ソフトのSTEP対応によって異なります。
+STEPにはCADのスケッチや操作履歴は含まれません。
+
 ArUco と AprilTag のコードは OpenCV の predefined dictionaries を使用します。
 MIP_36h12 のコード表も OpenCV の
 [predefined_dictionaries.hpp](https://github.com/opencv/opencv/blob/4.x/modules/objdetect/src/aruco/predefined_dictionaries.hpp)
@@ -76,11 +83,13 @@ MIP_36h12 のコード表も OpenCV の
 
 ## Web版のビルド
 
-Web版はブラウザー内で3MFを生成し、ダウンロードします。Linux版の保存ダイアログは
+Web版はブラウザー内で3MFとSTEPを生成し、ダウンロードします。STEP用ライブラリも
+初回アクセス時に読み込みます。Linux版の保存ダイアログは
 変更されません。[Siv3D for Web の手順](https://siv3d.kamenokosoft.com/docs/ja/download/web-vscode-unix/)
 にあるテンプレート（同梱SDKはv0.6.6）と Emscripten 3.1.20 を使用します。
 テンプレート付属のライブラリの未解決シンボルを避けるため、同じバージョンの
-FreeType と OpenCV を WebAssembly 用にビルドします。以下では初回の環境構築と、ソース変更後の
+FreeType、OpenCV、Open CASCADE Technology (OCCT) を WebAssembly 用にビルドします。
+OCCTの初回ビルドには時間がかかります。以下では初回の環境構築と、ソース変更後の
 通常の再ビルドを分けて説明します。
 
 ### 初回のみ: ビルド環境の構築
@@ -101,6 +110,7 @@ source build/web-tools/emsdk/emsdk_env.sh
 git clone https://github.com/nokotan/OpenSiv3DForWeb-VSCode.git build/web-tools/template
 git clone --depth 1 --branch VER-2-10-4 https://github.com/freetype/freetype.git build/web-tools/freetype
 git clone --depth 1 --branch 4.5.1 https://github.com/opencv/opencv.git build/web-tools/opencv
+git clone --depth 1 --branch V7_6_3 https://github.com/Open-Cascade-SAS/OCCT.git build/web-tools/occt
 git -C build/web-tools/opencv apply "$PWD/scripts/opencv-emscripten.patch"
 embuilder build ogg vorbis libpng
 emcmake cmake -S build/web-tools/freetype -B build/web-tools/freetype-build \
@@ -120,10 +130,26 @@ emcmake cmake -S build/web-tools/opencv -B build/web-tools/opencv-build \
     -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG -sUSE_PTHREADS=0" \
     -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG -sUSE_PTHREADS=0"
 cmake --build build/web-tools/opencv-build --target opencv_imgproc -j4
+emcmake cmake -S build/web-tools/occt -B build/web-tools/occt-build \
+    -DCMAKE_BUILD_TYPE=Release -DBUILD_LIBRARY_TYPE=Static \
+    -DBUILD_MODULE_FoundationClasses=OFF -DBUILD_MODULE_ModelingData=OFF \
+    -DBUILD_MODULE_ModelingAlgorithms=OFF -DBUILD_MODULE_Visualization=OFF \
+    -DBUILD_MODULE_ApplicationFramework=OFF -DBUILD_MODULE_DataExchange=OFF \
+    -DBUILD_MODULE_Draw=OFF '-DBUILD_ADDITIONAL_TOOLKITS=TKXDESTEP;TKPrim' \
+    -DBUILD_RELEASE_DISABLE_EXCEPTIONS=OFF -DUSE_FREETYPE=OFF -DUSE_TBB=OFF -DUSE_OPENGL=OFF \
+    -DCMAKE_CXX_FLAGS=-fexceptions -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
+    -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG"
+cmake --build build/web-tools/occt-build --target \
+    TKernel TKMath TKG2d TKG3d TKGeomBase TKBRep TKGeomAlgo TKTopAlgo TKPrim \
+    TKShHealing TKBO TKMesh TKHLR TKService TKV3d TKVCAF TKCDF TKLCAF TKCAF \
+    TKXCAF TKXSBase TKSTEPBase TKSTEPAttr TKSTEP209 TKSTEP TKXDESTEP -j4
 emcmake cmake -S . -B build/web-build-local -DCMAKE_BUILD_TYPE=Release \
     -DSIV3D_WEB_TEMPLATE="$PWD/build/web-tools/template" \
     -DSIV3D_WEB_FREETYPE_BUILD="$PWD/build/web-tools/freetype-build" \
-    -DSIV3D_WEB_OPENCV_BUILD="$PWD/build/web-tools/opencv-build"
+    -DSIV3D_WEB_OPENCV_BUILD="$PWD/build/web-tools/opencv-build" \
+    -DOCCT_INCLUDE_DIR="$PWD/build/web-tools/occt-build/include/opencascade" \
+    -DOCCT_LIBRARY_DIR="$PWD/build/web-tools/occt-build/lin32/clang/lib" \
+    -DSIV3D_WEB_OCCT_SOURCE="$PWD/build/web-tools/occt"
 ```
 
 ### 既存環境にEmscriptenを用意し直す場合
@@ -142,7 +168,10 @@ source build/web-tools/emsdk/emsdk_env.sh
 emcmake cmake -S . -B build/web-build-local -DCMAKE_BUILD_TYPE=Release \
     -DSIV3D_WEB_TEMPLATE="$PWD/build/web-tools/template" \
     -DSIV3D_WEB_FREETYPE_BUILD="$PWD/build/web-tools/freetype-build" \
-    -DSIV3D_WEB_OPENCV_BUILD="$PWD/build/web-tools/opencv-build"
+    -DSIV3D_WEB_OPENCV_BUILD="$PWD/build/web-tools/opencv-build" \
+    -DOCCT_INCLUDE_DIR="$PWD/build/web-tools/occt-build/include/opencascade" \
+    -DOCCT_LIBRARY_DIR="$PWD/build/web-tools/occt-build/lin32/clang/lib" \
+    -DSIV3D_WEB_OCCT_SOURCE="$PWD/build/web-tools/occt"
 ```
 
 ### ソース変更後: Webアプリをビルド
@@ -164,7 +193,7 @@ build/web-tools/python/bin/python -m http.server 8000 --directory build/web-buil
 ```
 
 ブラウザーで `http://localhost:8000/` を開きます。サーバーは別のターミナルで起動してください。
-3MFの保存先はブラウザーのダウンロード設定に従います。
+3MFとSTEPの保存先はブラウザーのダウンロード設定に従います。
 
 ### GitHub Pagesへの公開
 
@@ -183,6 +212,8 @@ Web用辞書表はLinux版から生成したもので、全IDを比較する単�
 ネイティブでコンパイルし、その出力を `src/aruco/web_dictionary_codes.inc` に保存します。
 配布時は出力先の `licenses/` も一緒に配置してください。
 Web版には FreeType Project のコードが含まれます。
+STEP出力には[Open CASCADE Technology](https://github.com/Open-Cascade-SAS/OCCT)を使用します。
+Web版にはそのLGPL 2.1ライセンスと例外条項を同梱します。
 Web版には日本語表示に必要なフォント、WebGL用シェーダー、描画用テクスチャだけを
 同梱します。絵文字、アイコン、MIDI音源などを使う機能を追加する場合は、
 `functional_test/CMakeLists.txt` のリソース一覧も更新してください。

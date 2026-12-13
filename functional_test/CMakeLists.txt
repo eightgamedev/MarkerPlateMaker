@@ -85,6 +85,13 @@ if(EMSCRIPTEN)
             "${SIV3D_WEB_TEMPLATE}/LICENSE" "$<TARGET_FILE_DIR:siv3d_app>/licenses/web-template.txt")
     add_custom_command(TARGET siv3d_app POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SIV3D_WEB_OCCT_SOURCE}/LICENSE_LGPL_21.txt"
+            "$<TARGET_FILE_DIR:siv3d_app>/licenses/occt-lgpl-2.1.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SIV3D_WEB_OCCT_SOURCE}/OCCT_LGPL_EXCEPTION.txt"
+            "$<TARGET_FILE_DIR:siv3d_app>/licenses/occt-lgpl-exception.txt")
+    add_custom_command(TARGET siv3d_app POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SIV3D_WEB_TEMPLATE}/resources/engine/font/min/LICENSE"
             "$<TARGET_FILE_DIR:siv3d_app>/licenses/siv3d-min-font.txt"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different

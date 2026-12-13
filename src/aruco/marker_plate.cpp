@@ -1,5 +1,25 @@
 #include "marker_plate.h"
 
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <IFSelect_ReturnStatus.hxx>
+#include <Interface_Check.hxx>
+#include <Interface_CheckIterator.hxx>
+#include <Interface_Static.hxx>
+#include <Quantity_Color.hxx>
+#include <STEPCAFControl_Writer.hxx>
+#include <STEPControl_Writer.hxx>
+#include <Standard_Failure.hxx>
+#include <StepData_Protocol.hxx>
+#include <StepData_StepModel.hxx>
+#include <StepData_StepWriter.hxx>
+#include <TDataStd_Name.hxx>
+#include <TDocStd_Document.hxx>
+#include <XCAFDoc_ColorTool.hxx>
+#include <XCAFDoc_DocumentTool.hxx>
+#include <XCAFDoc_ShapeTool.hxx>
+#include <XSControl_WorkSession.hxx>
+#include <gp_Pnt.hxx>
+
 #ifdef __EMSCRIPTEN__
 #include "web_dictionaries.h"
 #else
@@ -134,9 +154,35 @@ std::string meshXml(const Mesh& mesh) {
     return xml.str();
 }
 
-std::string modelXml(const markerplate::Parameters& parameters) {
+struct CellPosition {
+    double x;
+    double y;
+};
+
+std::vector<CellPosition> blackCellPositions(const markerplate::Parameters& parameters) {
     const auto& info = dictionaryInfo(parameters.dictionary);
     const auto blackCells = markerplate::blackCellsForId(parameters.dictionary, parameters.id);
+    const int markerGridSize = info.payloadSize + 2;
+    const double module = parameters.markerSizeMm / markerGridSize;
+    std::vector<CellPosition> positions;
+    for (int row = 0; row < markerGridSize; ++row) {
+        for (int column = 0; column < markerGridSize; ++column) {
+            bool isBlack = (row == 0) || (row == markerGridSize - 1) || (column == 0) || (column == markerGridSize - 1);
+            if (!isBlack) {
+                const auto bitIndex = static_cast<std::size_t>((row - 1) * info.payloadSize + (column - 1));
+                isBlack = (blackCells[bitIndex] != 0);
+            }
+            if (isBlack) {
+                positions.push_back({parameters.additionalMarginMm + module * (column + 1),
+                                     parameters.additionalMarginMm + module * (markerGridSize - row)});
+            }
+        }
+    }
+    return positions;
+}
+
+std::string modelXml(const markerplate::Parameters& parameters) {
+    const auto& info = dictionaryInfo(parameters.dictionary);
     const int markerGridSize = (info.payloadSize + 2);
     const double module = parameters.markerSizeMm / markerGridSize;
     const double boardSize = markerplate::plateSizeForMarkerSize(
@@ -152,20 +198,9 @@ std::string modelXml(const markerplate::Parameters& parameters) {
     std::ostringstream components;
     components.imbue(std::locale::classic());
     components << std::setprecision(9);
-    for (int row = 0; row < markerGridSize; ++row) {
-        for (int column = 0; column < markerGridSize; ++column) {
-            bool isBlack = (row == 0) || (row == markerGridSize - 1) || (column == 0) || (column == markerGridSize - 1);
-            if (!isBlack) {
-                const auto bitIndex = static_cast<std::size_t>((row - 1) * info.payloadSize + (column - 1));
-                isBlack = (blackCells[bitIndex] != 0);
-            }
-            if (isBlack) {
-                const double x = parameters.additionalMarginMm + module * (column + 1);
-                const double y = parameters.additionalMarginMm + module * (markerGridSize - row);
-                components << "<component objectid=\"3\" transform=\"1 0 0 0 1 0 0 0 1 " << x << " " << y << " "
-                           << parameters.baseThicknessMm << "\"/>";
-            }
-        }
+    for (const auto& position : blackCellPositions(parameters)) {
+        components << "<component objectid=\"3\" transform=\"1 0 0 0 1 0 0 0 1 " << position.x << " " << position.y
+                   << " " << parameters.baseThicknessMm << "\"/>";
     }
 
     xml << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
@@ -377,6 +412,72 @@ void save3mf(const std::filesystem::path& path, const Parameters& parameters) {
         throw std::runtime_error("Could not open the output file.");
     }
     file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!file) {
+        throw std::runtime_error("Could not write the output file.");
+    }
+}
+
+std::string makeStep(const Parameters& parameters) {
+    validate(parameters);
+    try {
+        const auto& info = dictionaryInfo(parameters.dictionary);
+        const double module = parameters.markerSizeMm / (info.payloadSize + 2);
+        const double boardSize =
+                plateSizeForMarkerSize(parameters.dictionary, parameters.markerSizeMm, parameters.additionalMarginMm);
+
+        Handle(TDocStd_Document) document = new TDocStd_Document("MarkerPlate");
+        const auto shapes = XCAFDoc_DocumentTool::ShapeTool(document->Main());
+        const auto colors = XCAFDoc_DocumentTool::ColorTool(document->Main());
+        const auto base =
+                shapes->AddShape(BRepPrimAPI_MakeBox(boardSize, boardSize, parameters.baseThicknessMm).Shape());
+        TDataStd_Name::Set(base, "White base");
+        colors->SetColor(base, Quantity_Color(1.0, 1.0, 1.0, Quantity_TOC_RGB), XCAFDoc_ColorGen);
+
+        for (const auto& position : blackCellPositions(parameters)) {
+            const auto cellShape = BRepPrimAPI_MakeBox(
+                    gp_Pnt(position.x, position.y, parameters.baseThicknessMm), module, module, parameters.reliefHeightMm)
+                                           .Shape();
+            const auto cell = shapes->AddShape(cellShape);
+            TDataStd_Name::Set(cell, "Black cell");
+            colors->SetColor(cell, Quantity_Color(0.0, 0.0, 0.0, Quantity_TOC_RGB), XCAFDoc_ColorGen);
+        }
+
+        STEPCAFControl_Writer writer;
+        if (!Interface_Static::SetCVal("write.step.schema", "AP214IS") || !writer.Transfer(document)) {
+            throw std::runtime_error("Could not convert the marker to STEP.");
+        }
+        auto& stepWriter = writer.ChangeWriter();
+        const auto protocol = Handle(StepData_Protocol)::DownCast(stepWriter.WS()->Protocol());
+        if (protocol.IsNull()) {
+            throw std::runtime_error("Could not initialize the STEP protocol.");
+        }
+        StepData_StepWriter streamWriter(stepWriter.Model());
+        streamWriter.SendModel(protocol);
+        auto checks = streamWriter.CheckList();
+        for (checks.Start(); checks.More(); checks.Next()) {
+            if (checks.Value()->HasFailed()) {
+                throw std::runtime_error(std::string("Could not write STEP: ") + checks.Value()->CFail(1));
+            }
+        }
+        std::ostringstream stream;
+        stream.imbue(std::locale::classic());
+        if (!streamWriter.Print(stream) || !stream) {
+            throw std::runtime_error("Could not write the STEP data.");
+        }
+        return stream.str();
+    } catch (const Standard_Failure& error) {
+        const char* message = error.GetMessageString();
+        throw std::runtime_error(std::string("Open CASCADE STEP error: ") + (message ? message : "unknown error"));
+    }
+}
+
+void saveStep(const std::filesystem::path& path, const Parameters& parameters) {
+    const auto data = makeStep(parameters);
+    std::ofstream file(path, std::ios::binary);
+    if (!file) {
+        throw std::runtime_error("Could not open the output file.");
+    }
+    file.write(data.data(), static_cast<std::streamsize>(data.size()));
     if (!file) {
         throw std::runtime_error("Could not write the output file.");
     }

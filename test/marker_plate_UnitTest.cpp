@@ -1,13 +1,120 @@
 #include "marker_plate.h"
 #include "web_dictionaries.h"
 
+#include <BRepBndLib.hxx>
+#include <Bnd_Box.hxx>
+#include <IFSelect_ReturnStatus.hxx>
+#include <Quantity_Color.hxx>
+#include <STEPCAFControl_Reader.hxx>
+#include <TDF_LabelSequence.hxx>
+#include <TDocStd_Document.hxx>
+#include <TopAbs_ShapeEnum.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS_Shape.hxx>
+#include <XCAFDoc_ColorTool.hxx>
+#include <XCAFDoc_DocumentTool.hxx>
+#include <XCAFDoc_ShapeTool.hxx>
+
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+#include <unistd.h>
+
+TEST(MarkerPlateTest, StepRoundTripPreservesSolidsDimensionsAndColors)
+{
+    const markerplate::Parameters parameters{0, 50.0, 2.0, 0.4, markerplate::DictionaryType::Aruco4x4_1000, 2.0};
+    std::string path = (std::filesystem::temp_directory_path() / "markerplate-step-XXXXXX").string();
+    const int fd = mkstemp(path.data());
+    ASSERT_GE(fd, 0);
+    close(fd);
+    struct RemoveFile {
+        std::string path;
+        ~RemoveFile() { std::filesystem::remove(path); }
+    } cleanup{path};
+    markerplate::saveStep(path, parameters);
+
+    std::ifstream file(path, std::ios::binary);
+    const std::string step{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+    EXPECT_NE(step.find("AUTOMOTIVE_DESIGN"), std::string::npos);
+
+    STEPCAFControl_Reader reader;
+    ASSERT_EQ(reader.ReadFile(path.c_str()), IFSelect_RetDone);
+    Handle(TDocStd_Document) document = new TDocStd_Document("MarkerPlate");
+    ASSERT_TRUE(reader.Transfer(document));
+    const auto shapes = XCAFDoc_DocumentTool::ShapeTool(document->Main());
+    const auto colors = XCAFDoc_DocumentTool::ColorTool(document->Main());
+    TDF_LabelSequence roots;
+    shapes->GetFreeShapes(roots);
+    int whiteSolids = 0;
+    int blackSolids = 0;
+    std::set<std::pair<int, int>> positions;
+    const auto blackCells = markerplate::blackCellsForId(parameters.dictionary, parameters.id);
+    for (Standard_Integer i = 1; i <= roots.Length(); ++i) {
+        const auto label = roots.Value(i);
+        Quantity_Color color;
+        if (!colors->GetColor(label, XCAFDoc_ColorGen, color) &&
+            !colors->GetColor(label, XCAFDoc_ColorSurf, color)) {
+            continue;
+        }
+        const auto shape = shapes->GetShape(label);
+        int solidCount = 0;
+        for (TopExp_Explorer explorer(shape, TopAbs_SOLID); explorer.More(); explorer.Next()) {
+            ++solidCount;
+        }
+        if (color.Red() > 0.99 && color.Green() > 0.99 && color.Blue() > 0.99) {
+            whiteSolids += solidCount;
+            Bnd_Box bounds;
+            BRepBndLib::Add(shape, bounds);
+            Standard_Real x0, y0, z0, x1, y1, z1;
+            bounds.Get(x0, y0, z0, x1, y1, z1);
+            EXPECT_NEAR(x0, 0.0, 1e-5);
+            EXPECT_NEAR(y0, 0.0, 1e-5);
+            EXPECT_NEAR(z0, 0.0, 1e-5);
+            EXPECT_NEAR(x1, 50.0 * 8.0 / 6.0 + 4.0, 1e-5);
+            EXPECT_NEAR(y1, 50.0 * 8.0 / 6.0 + 4.0, 1e-5);
+            EXPECT_NEAR(z1, 2.0, 1e-5);
+        } else if (color.Red() < 0.01 && color.Green() < 0.01 && color.Blue() < 0.01) {
+            blackSolids += solidCount;
+            Bnd_Box bounds;
+            BRepBndLib::Add(shape, bounds);
+            Standard_Real x0, y0, z0, x1, y1, z1;
+            bounds.Get(x0, y0, z0, x1, y1, z1);
+            EXPECT_NEAR(z0, 2.0, 1e-5);
+            EXPECT_NEAR(z1, 2.4, 1e-5);
+            EXPECT_NEAR(x1 - x0, 50.0 / 6.0, 1e-5);
+            EXPECT_NEAR(y1 - y0, 50.0 / 6.0, 1e-5);
+            const int column = static_cast<int>(std::lround((x0 - 2.0) / (50.0 / 6.0))) - 1;
+            const int row = 6 - static_cast<int>(std::lround((y0 - 2.0) / (50.0 / 6.0)));
+            ASSERT_GE(row, 0);
+            ASSERT_LT(row, 6);
+            ASSERT_GE(column, 0);
+            ASSERT_LT(column, 6);
+            if (row > 0 && row < 5 && column > 0 && column < 5) {
+                EXPECT_EQ(blackCells[static_cast<std::size_t>((row - 1) * 4 + column - 1)], 1);
+            }
+            positions.emplace(row, column);
+        }
+    }
+    EXPECT_EQ(whiteSolids, 1);
+    EXPECT_EQ(blackSolids, 28);
+    EXPECT_EQ(positions.size(), 28u);
+}
+
+TEST(MarkerPlateTest, StepRejectsInvalidInput)
+{
+    EXPECT_THROW((void)markerplate::makeStep({0, 5.0, 2.0, 0.4}), std::invalid_argument);
+    EXPECT_THROW((void)markerplate::makeStep({1000, 50.0, 2.0, 0.4}), std::invalid_argument);
+    EXPECT_THROW((void)markerplate::makeStep({0, 50.0, 1e-12, 0.4}), std::runtime_error);
+}
 
 TEST(MarkerPlateTest, WebDictionariesMatchNativeForEveryId)
 {
