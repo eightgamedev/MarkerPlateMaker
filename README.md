@@ -62,7 +62,7 @@ IDは半角数字のみ、寸法と厚さは半角数字とドットのみを入
 追加する幅を指定できます（初期値は0 mm）。指定した追加余白はプレート全体の幅にも反映されます。
 プレビュー下の両矢印にマーカー幅とプレート幅を表示します。
 
-出力される3MFには白い土台と黒い模様が別の色として格納されます。スライサーで
+出力される3MFには白い土台と黒い模様が、1つのオブジェクトの別パーツとして格納されます。スライサーで
 2色のフィラメントを割り当てて印刷してください。複数色の割り当てはスライサー側の
 設定が必要です。
 保存時の拡張子は `.3mf` に統一します。3MFは内部的にZIPパッケージを使うため、
@@ -120,7 +120,26 @@ emcmake cmake -S build/web-tools/opencv -B build/web-tools/opencv-build \
     -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG -sUSE_PTHREADS=0" \
     -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG -sUSE_PTHREADS=0"
 cmake --build build/web-tools/opencv-build --target opencv_imgproc -j4
-emcmake cmake -S . -B build/web-build -DCMAKE_BUILD_TYPE=Release \
+emcmake cmake -S . -B build/web-build-local -DCMAKE_BUILD_TYPE=Release \
+    -DSIV3D_WEB_TEMPLATE="$PWD/build/web-tools/template" \
+    -DSIV3D_WEB_FREETYPE_BUILD="$PWD/build/web-tools/freetype-build" \
+    -DSIV3D_WEB_OPENCV_BUILD="$PWD/build/web-tools/opencv-build"
+```
+
+### 既存環境にEmscriptenを用意し直す場合
+
+Webテンプレート、FreeType、OpenCVが構築済みで、`build/web-tools/emsdk/` だけが
+存在しない場合は、初回セットアップをすべてやり直す代わりに次を実行します。
+`build/web-build-local/` は未使用のディレクトリとし、別のSDKへのパスが残る
+既存のCMake設定を再利用しません。
+
+```bash
+source build/web-tools/python/bin/activate
+git clone https://github.com/emscripten-core/emsdk.git build/web-tools/emsdk
+build/web-tools/emsdk/emsdk install 3.1.20
+build/web-tools/emsdk/emsdk activate 3.1.20
+source build/web-tools/emsdk/emsdk_env.sh
+emcmake cmake -S . -B build/web-build-local -DCMAKE_BUILD_TYPE=Release \
     -DSIV3D_WEB_TEMPLATE="$PWD/build/web-tools/template" \
     -DSIV3D_WEB_FREETYPE_BUILD="$PWD/build/web-tools/freetype-build" \
     -DSIV3D_WEB_OPENCV_BUILD="$PWD/build/web-tools/opencv-build"
@@ -132,15 +151,16 @@ emcmake cmake -S . -B build/web-build -DCMAKE_BUILD_TYPE=Release \
 初回セットアップと同じターミナルを使い続けている場合、環境の有効化は不要です。
 
 ```bash
+source build/web-tools/python/bin/activate
 source build/web-tools/emsdk/emsdk_env.sh
-cmake --build build/web-build --target siv3d_app -j4
+cmake --build build/web-build-local --target siv3d_app -j4
 ```
 
-ビルド結果は `build/web-build/web/` に生成されます。ローカルで試す場合は、
+ビルド結果は `build/web-build-local/web/` に生成されます。ローカルで試す場合は、
 `file://` ではなくHTTPサーバーを起動します。
 
 ```bash
-build/web-tools/python/bin/python -m http.server 8000 --directory build/web-build/web
+build/web-tools/python/bin/python -m http.server 8000 --directory build/web-build-local/web
 ```
 
 ブラウザーで `http://localhost:8000/` を開きます。サーバーは別のターミナルで起動してください。
@@ -151,7 +171,7 @@ build/web-tools/python/bin/python -m http.server 8000 --directory build/web-buil
 Web版をビルドした後、公開用の `docs/` を更新します。このコピーはローカルで試すだけなら不要です。
 
 ```bash
-cmake -E copy_directory build/web-build/web docs
+cmake -E copy_directory build/web-build-local/web docs
 ```
 
 `docs/` の変更をコミットし、GitHub Pagesの公開元に設定したブランチへ反映します。

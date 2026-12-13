@@ -180,7 +180,10 @@ std::string modelXml(const markerplate::Parameters& parameters) {
         << "</object>"
         << "<object id=\"4\" type=\"model\" name=\"Black marker\"><components>" << components.str()
         << "</components></object>"
-        << "</resources><build><item objectid=\"2\"/><item objectid=\"4\"/></build></model>";
+        << "<object id=\"5\" type=\"model\" name=\"Marker plate\"><components>"
+        << "<component objectid=\"2\"/><component objectid=\"4\"/>"
+        << "</components></object>"
+        << "</resources><build><item objectid=\"5\"/></build></model>";
     return xml.str();
 }
 
