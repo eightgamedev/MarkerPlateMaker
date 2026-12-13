@@ -33,6 +33,7 @@ packages=(
     libglu1-mesa-dev
     libharfbuzz-dev
     libmpg123-dev
+    libocct-data-exchange-dev
     libopencv-dev
     libopus-dev
     libopusfile-dev

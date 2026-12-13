@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -48,4 +49,6 @@ namespace markerplate
     [[nodiscard]] std::vector<std::uint8_t> blackCellsForId(DictionaryType dictionary, int id);
     [[nodiscard]] std::vector<std::uint8_t> make3mf(const Parameters& parameters);
     void save3mf(const std::filesystem::path& path, const Parameters& parameters);
+    [[nodiscard]] std::string makeStep(const Parameters& parameters);
+    void saveStep(const std::filesystem::path& path, const Parameters& parameters);
 }

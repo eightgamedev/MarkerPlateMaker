@@ -11,14 +11,16 @@
 #include <locale>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 
-EM_JS(int, download3mf, (const std::uint8_t* data, std::size_t size, const char* filename), {
+EM_JS(int, downloadFile, (const void* data, std::size_t size, const char* filename, const char* mimeType), {
     try {
-        const blob = new Blob([HEAPU8.slice(data, data + size)], { type: "model/3mf" });
+        const blob = new Blob([HEAPU8.slice(data, data + size)], { type: UTF8ToString(mimeType) });
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
@@ -27,14 +29,15 @@ EM_JS(int, download3mf, (const std::uint8_t* data, std::size_t size, const char*
         setTimeout(() => URL.revokeObjectURL(url), 60000);
         return 1;
     } catch (error) {
-        console.error("3MF download failed:", error);
+        console.error("Download failed:", error);
         return 0;
     }
 });
 #endif
 
 std::string defaultFileName(
-        const markerplate::DictionaryInfo& dictionary, int id, double markerSizeMm, double additionalMarginMm) {
+        const markerplate::DictionaryInfo& dictionary, int id, double markerSizeMm, double additionalMarginMm,
+        std::string_view extension) {
     std::string dictionaryName;
     for (const unsigned char character : dictionary.name) {
         const bool isAsciiAlphanumeric =
@@ -75,7 +78,7 @@ std::string defaultFileName(
         }
         fileName += "_extra" + additionalMarginText + "mm";
     }
-    return fileName + ".3mf";
+    return fileName + std::string(extension);
 }
 
 void Main() {
@@ -243,32 +246,45 @@ void Main() {
         }
         previewLegendFont(U"青: 追加余白　青枠〜黒枠: 1セル").drawAt(650, 540, ColorF{0.2});
 
-        if (SimpleGUI::Button(U"3MFを書き出す", Vec2{30, 650}, 380, validId)) {
+        const bool export3mf = SimpleGUI::Button(U"3MFを書き出す", Vec2{30, 650}, 185, validId);
+        const bool exportStep = SimpleGUI::Button(U"STEPを書き出す", Vec2{225, 650}, 185, validId);
+        if (export3mf || exportStep) {
             inputWarning.clear();
             try {
                 const markerplate::Parameters parameters{
                         *parsedId, markerSize, *parsedBase, *parsedRelief, dictionary.type, additionalMargin};
+                const auto extension = exportStep ? ".step" : ".3mf";
+                const auto format = exportStep ? U"STEP" : U"3MF";
+                const auto filename = defaultFileName(dictionary, *parsedId, markerSize, additionalMargin, extension);
 #ifdef __EMSCRIPTEN__
-                const auto bytes = markerplate::make3mf(parameters);
-                const auto filename = defaultFileName(dictionary, *parsedId, markerSize, additionalMargin);
-                if (!download3mf(bytes.data(), bytes.size(), filename.c_str())) {
-                    status = U"3MFのダウンロードを開始できませんでした。";
+                const auto stepData = exportStep ? markerplate::makeStep(parameters) : std::string{};
+                const auto threeMfData = exportStep ? std::vector<std::uint8_t>{} : markerplate::make3mf(parameters);
+                const void* data = exportStep ? static_cast<const void*>(stepData.data())
+                                              : static_cast<const void*>(threeMfData.data());
+                const auto size = exportStep ? stepData.size() : threeMfData.size();
+                if (!downloadFile(data, size, filename.c_str(), exportStep ? "model/step" : "model/3mf")) {
+                    status = String{format} + U"のダウンロードを開始できませんでした。";
                     statusIsError = true;
                 } else {
-                    status = U"3MFのダウンロードを開始しました。";
+                    status = String{format} + U"のダウンロードを開始しました。";
                     statusIsError = false;
                 }
 #else
                 const auto outputPath = Dialog::SaveFile(
-                        {FileFilter{U"3D Manufacturing Format", {U"3mf"}}},
+                        exportStep ? Array<FileFilter>{FileFilter{U"STEP", {U"step", U"stp"}}}
+                                   : Array<FileFilter>{FileFilter{U"3D Manufacturing Format", {U"3mf"}}},
                         U"",
-                        U"マーカーを3MFで保存",
-                        Unicode::Widen(defaultFileName(dictionary, *parsedId, markerSize, additionalMargin)));
+                        String{U"マーカーを"} + format + U"で保存",
+                        Unicode::Widen(filename));
                 if (outputPath) {
                     auto filePath = std::filesystem::path{Unicode::ToUTF8(*outputPath)};
-                    filePath.replace_extension(".3mf");
-                    markerplate::save3mf(filePath, parameters);
-                    status = U"3MFで保存しました: " + Unicode::Widen(filePath.string());
+                    filePath.replace_extension(extension);
+                    if (exportStep) {
+                        markerplate::saveStep(filePath, parameters);
+                    } else {
+                        markerplate::save3mf(filePath, parameters);
+                    }
+                    status = String{format} + U"で保存しました: " + Unicode::Widen(filePath.string());
                     statusIsError = false;
                 }
 #endif

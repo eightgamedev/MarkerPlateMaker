@@ -16,7 +16,38 @@ endif()
 option(SIV3D_BUILD_UNIT_TEST "Build GoogleTest unit tests" ${DEFAULT_BUILD_UNIT_TEST})
 set(ACTIVE_SOURCE "" CACHE FILEPATH "Source file selected in VS Code")
 
+set(OCCT_INCLUDE_DIR "" CACHE PATH "Directory containing Open CASCADE headers")
+set(OCCT_LIBRARY_DIR "" CACHE PATH "Directory containing Open CASCADE libraries")
+if(NOT OCCT_INCLUDE_DIR)
+    find_path(OCCT_INCLUDE_DIR_AUTO STEPCAFControl_Writer.hxx PATH_SUFFIXES opencascade)
+    if(NOT OCCT_INCLUDE_DIR_AUTO)
+        message(FATAL_ERROR "Open CASCADE headers not found. Set OCCT_INCLUDE_DIR.")
+    endif()
+    set(OCCT_INCLUDE_DIR "${OCCT_INCLUDE_DIR_AUTO}")
+endif()
+set(OCCT_TOOLKITS
+    TKXDESTEP TKSTEP TKSTEP209 TKSTEPAttr TKSTEPBase TKXSBase TKXCAF
+    TKVCAF TKV3d TKService TKHLR TKMesh TKCAF TKLCAF TKCDF TKBO TKPrim
+    TKShHealing TKGeomAlgo TKTopAlgo TKBRep TKGeomBase TKG3d TKG2d TKMath TKernel)
+foreach(toolkit IN LISTS OCCT_TOOLKITS)
+    if(OCCT_LIBRARY_DIR)
+        find_library(OCCT_${toolkit}_LIBRARY NAMES ${toolkit}
+            PATHS "${OCCT_LIBRARY_DIR}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+    else()
+        find_library(OCCT_${toolkit}_LIBRARY NAMES ${toolkit})
+    endif()
+    if(NOT OCCT_${toolkit}_LIBRARY)
+        message(FATAL_ERROR "Open CASCADE library ${toolkit} not found. Set OCCT_LIBRARY_DIR.")
+    endif()
+    list(APPEND OCCT_LIBRARIES "${OCCT_${toolkit}_LIBRARY}")
+endforeach()
+
 if(EMSCRIPTEN)
+    set(SIV3D_WEB_OCCT_SOURCE "" CACHE PATH "Path to the Open CASCADE source used for WebAssembly")
+    if(NOT EXISTS "${SIV3D_WEB_OCCT_SOURCE}/LICENSE_LGPL_21.txt" OR
+       NOT EXISTS "${SIV3D_WEB_OCCT_SOURCE}/OCCT_LGPL_EXCEPTION.txt")
+        message(FATAL_ERROR "Set SIV3D_WEB_OCCT_SOURCE to the Open CASCADE source directory.")
+    endif()
     set(SIV3D_WEB_TEMPLATE "" CACHE PATH "Path to the OpenSiv3D for Web VS Code template")
     set(WEB_SDK "${SIV3D_WEB_TEMPLATE}/OpenSiv3D")
     if(NOT EXISTS "${WEB_SDK}/lib/libSiv3D.a" OR NOT EXISTS "${SIV3D_WEB_TEMPLATE}/resources/engine")
